@@ -110,7 +110,7 @@ aws lambda list-versions-by-function --function-name rollback-sample \
 time aws lambda update-alias --function-name rollback-sample --name prod --function-version 1
 ```
 
-`time`の`real`が、切り戻しにかかった時間である。READMEの検証結果に記録する。
+`time`の`real`(zshでは`total`)が、切り戻しにかかった時間である。READMEの検証結果に記録する。
 
 もう一度`さいとうたろう`で呼び出すと、v1の返事に戻る。`cdk deploy`はしていない。
 
@@ -187,13 +187,15 @@ git push -u origin main
 ### 3-3. Revertボタンで戻す
 
 1. 急ぐ想定で、先に手順1-3と同じくエイリアスを戻す。
-2. マージ済みのプルリクエストを開き、**Revert**を押す。このときの時刻を控える。
+2. マージ済みのプルリクエストを開き、**Revert**を押してプルリクエストを作る。
 3. できた打ち消し用のプルリクエストをマージする。
 4. `deploy`の完了後に呼び出すと、`v1 (Python)`が新しい版番号で返る。
 
-`deploy`が終わった時刻は、次のコマンドの`updatedAt`(UTC)でわかる。2で控えた時刻との差をREADMEに記録する。
+プルリクエストを作った時刻(`created_at`)と、`deploy`が終わった時刻(`updatedAt`)の差をREADMEに記録する。どちらもUTCである。
 
 ```bash
+# 末尾の番号は、Revertで作ったプルリクエストの番号に合わせる
+gh api "repos/$OWNER/lambda-rollback-sample/pulls/2" --jq '.created_at, .merged_at'
 gh run list --repo "$OWNER/lambda-rollback-sample" --workflow deploy.yml --limit 1 --json createdAt,updatedAt,conclusion
 ```
 
@@ -208,13 +210,18 @@ git log --all --format='%an <%ae>%n%cn <%ce>' | sort -u
 
 # 12桁の数字(アカウントIDの可能性)が履歴にないか。何も出なければよい
 git log --all -p | grep -nwE '[0-9]{12}'
+
+# GitHub Actionsの全ログにアカウントIDがないか。0ならよい
+ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
+for id in $(gh run list --repo "$OWNER/lambda-rollback-sample" --limit 50 --json databaseId --jq '.[].databaseId'); do
+  gh run view "$id" --repo "$OWNER/lambda-rollback-sample" --log
+done | grep -c "$ACCOUNT_ID"
 ```
 
-- [ ] Actionsの全実行のログに、アカウントIDが出ていない
 - [ ] スクリーンショットに、アカウントID、メールアドレス、ほかのリソース名が写っていない
 - [ ] 会社名や社内の構成に触れていない
 - [ ] READMEの「未計測」「未記入」をすべて埋めたか、消した
-- [ ] AWS側の片付けが済んでいる(残すなら、公開後もmainへのpushでデプロイされる)
+- [ ] 自動デプロイの停止とAWS側の片付けが済んでいる(下の「片付け」)
 
 問題が見つかったら、消すコミットを足しても履歴には残る。公開せず、履歴を作り直した新しいリポジトリにする。
 
@@ -222,7 +229,12 @@ git log --all -p | grep -nwE '[0-9]{12}'
 
 ## 片付け
 
+先に自動デプロイを止める。止めずに消すと、次にmainへpushしたときにデプロイが動く。
+
 ```bash
+# 手順3まで進めた場合
+gh workflow disable deploy.yml --repo "$OWNER/lambda-rollback-sample"
+
 npx cdk destroy RollbackSample
 # 手順3まで進めた場合
 npx cdk destroy RollbackSampleGitHubOidc \
@@ -230,8 +242,10 @@ npx cdk destroy RollbackSampleGitHubOidc \
   -c github_repo=lambda-rollback-sample -c github_repo_id="$REPO_ID"
 ```
 
+- 再び試すときは、`gh workflow enable deploy.yml`で自動デプロイを戻す。
+- `-c use_existing_oidc_provider=true`で既存のOIDCプロバイダーを使った場合は、2つ目の`destroy`にも付ける。プロバイダーは消えない。
 - 残した旧版も、関数を消すと一緒に消える。
-- OIDCプロバイダーをほかの用途でも使い始めていたら、2つ目は実行しない。使っている側が認証できなくなる。
+- この手順で作ったOIDCプロバイダーをほかの用途でも使い始めていたら、2つ目は実行しない。使っている側が認証できなくなる。
 - GitHubのリポジトリと、`cdk bootstrap`で作られた`CDKToolkit`スタックは残る。
 
 ## うまくいかないとき
